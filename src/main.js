@@ -40,10 +40,11 @@ function computeDpr(w, h) {
 let dpr = computeDpr(winW, winH);
 let activeTag = winW < 760 ? 'm' : 'd';
 
-const layerKeys = ['m1', 'm2', 'm3'];
+const layerKeys = ['m1', 'm2', 'm3', 'm3s'];
+const rasterKeys = ['m1', 'm2', 'm3'];
 const svgCache = { d: {}, m: {} };
 const offscreen = {};
-for (const k of layerKeys) {
+for (const k of [...rasterKeys, 'm3Visual']) {
   const c = document.createElement('canvas');
   offscreen[k] = { canvas: c, ctx: c.getContext('2d'), ready: false, devTop: 0, devH: 0 };
 }
@@ -140,7 +141,7 @@ function bakeOffscreenLayers() {
   const m3DevTop = Math.floor(m3MinCssY * dpr);
   const m3DevH = Math.max(2, Math.ceil(m3MaxCssY * dpr) - m3DevTop);
 
-  for (const k of layerKeys) {
+  for (const k of rasterKeys) {
     const img = svgCache[activeTag][k];
     const entry = offscreen[k];
     if (!img || !img.complete || img.naturalWidth === 0) {
@@ -169,6 +170,30 @@ function bakeOffscreenLayers() {
     cctx.imageSmoothingQuality = 'low';
     cctx.drawImage(img, imgLeft, imgTop, imgW, imgH);
     entry.ready = true;
+  }
+
+  // Bake M3 shadows + metal into offscreen.m3Visual (1 blit/frame, keeps m3 metal-only for shine masking)
+  const m3sImg = svgCache[activeTag].m3s;
+  const m3Vis = offscreen.m3Visual;
+  if (offscreen.m3.ready && m3sImg && m3sImg.complete && m3sImg.naturalWidth > 0) {
+    if (m3Vis.canvas.width !== fullW || m3Vis.canvas.height !== m3DevH) {
+      m3Vis.canvas.width = fullW;
+      m3Vis.canvas.height = m3DevH;
+    }
+    m3Vis.devTop = m3DevTop;
+    m3Vis.devH = m3DevH;
+    const vctx = m3Vis.ctx;
+    vctx.setTransform(1, 0, 0, 1, 0, 0);
+    vctx.clearRect(0, 0, fullW, m3DevH);
+    vctx.setTransform(dpr, 0, 0, dpr, MAX_PAD * dpr, -m3DevTop);
+    vctx.imageSmoothingEnabled = true;
+    vctx.imageSmoothingQuality = 'low';
+    vctx.drawImage(m3sImg, imgLeft, imgTop, imgW, imgH);
+    vctx.setTransform(1, 0, 0, 1, 0, 0);
+    vctx.drawImage(offscreen.m3.canvas, 0, 0);
+    m3Vis.ready = true;
+  } else {
+    m3Vis.ready = false;
   }
 }
 
@@ -238,8 +263,9 @@ function drawFrame() {
   const spotY = (curNy + 0.5) * winH;
   drawClippedShine(offscreen.m2, oxM2, oyM2, spotX, spotY, spotSpriteCool);
 
-  if (offscreen.m3.ready) {
-    ctx.drawImage(offscreen.m3.canvas, oxM3 * dpr - padDev, oyM3 * dpr + offscreen.m3.devTop);
+  const m3Layer = offscreen.m3Visual.ready ? offscreen.m3Visual : offscreen.m3;
+  if (m3Layer.ready) {
+    ctx.drawImage(m3Layer.canvas, oxM3 * dpr - padDev, oyM3 * dpr + m3Layer.devTop);
   }
   drawClippedShine(offscreen.m3, oxM3, oyM3, spotX, spotY, spotSpriteGold);
 }

@@ -142,10 +142,13 @@ export function bakeVariantAssets(isMobile) {
     viaRimD.push(`M${r2(vx - pinHw)} ${r2(vy + pinHw)}v${r2(-pinHw * 2)}h${r2(pinHw * 2)}`);
   }
 
-  const svgM3 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fullVb}" width="${bw}" height="${bh}">
-  <defs>${gradientMarkup(`g-m3-${tag}`, pal.m3.topStops, vp.vbW * 0.1, vp.vbH * 0.25, vp.vbW * 0.9, vp.vbH * 0.75)}</defs>
+  const svgM3Shad = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fullVb}" width="${bw}" height="${bh}">
   <path d="${m3ShadSoftD}" fill="${pal.m3.shadowSoft}" fill-rule="nonzero"/>
   <path d="${m3ShadHardD}" fill="${pal.m3.shadowHard}" fill-rule="nonzero"/>
+</svg>\n`;
+
+  const svgM3 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fullVb}" width="${bw}" height="${bh}">
+  <defs>${gradientMarkup(`g-m3-${tag}`, pal.m3.topStops, vp.vbW * 0.1, vp.vbH * 0.25, vp.vbW * 0.9, vp.vbH * 0.75)}</defs>
   <path d="${m3TopD}" fill="url(#g-m3-${tag})" fill-rule="nonzero"/>
   <path d="${edgesPathD(layout.m3.topLeftEdges, S)}" fill="none" stroke="${pal.m3.rimTopLeft}" stroke-width="1.2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
   <path d="${edgesPathD(layout.m3.bottomRightEdges, S)}" fill="none" stroke="${pal.m3.rimBottomRight}" stroke-width="1.2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
@@ -167,6 +170,7 @@ export function bakeVariantAssets(isMobile) {
       [`m1-${tag}.svg`]: svgM1,
       [`m2-${tag}.svg`]: svgM2,
       [`m3-${tag}.svg`]: svgM3,
+      [`m3s-${tag}.svg`]: svgM3Shad,
     },
     clipM2D: m2TopD,
     clipM3D: m3TopD,
