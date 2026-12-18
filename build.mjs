@@ -10,8 +10,9 @@ import { CONFIG } from './src/config.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(ROOT, 'src');
-const ASSETS = path.join(ROOT, 'assets');
-const OUT = path.join(ROOT, 'index.html');
+const BUILD_DIR = path.join(ROOT, 'build');
+const ASSETS = path.join(BUILD_DIR, 'assets');
+const OUT = path.join(BUILD_DIR, 'index.html');
 
 fs.mkdirSync(ASSETS, { recursive: true });
 
@@ -52,4 +53,5 @@ const output = template
 
 fs.writeFileSync(OUT, output, 'utf8');
 const kb = (Buffer.byteLength(output, 'utf8') / 1024).toFixed(1);
-console.log(`Built ${OUT} (${kb} KB) + 8 SVG files in ${ASSETS}`);
+const svgCount = Object.keys(desktop.files).length + Object.keys(mobile.files).length;
+console.log(`Built ${OUT} (${kb} KB) + ${svgCount} SVG files in ${ASSETS}`);

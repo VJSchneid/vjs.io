@@ -320,18 +320,97 @@ function resize() {
 }
 
 canvas.addEventListener('pointermove', (e) => {
+  if (gyroActive && e.pointerType !== 'mouse') return;
+  if (e.pointerType === 'mouse') gyroActive = false;
   targetNx = e.clientX / Math.max(1, winW) - 0.5;
   targetNy = e.clientY / Math.max(1, winH) - 0.5;
   targetSpotAlpha = 1.0;
   scheduleEase();
 }, { passive: true });
 
-canvas.addEventListener('pointerleave', () => {
+canvas.addEventListener('pointerleave', (e) => {
+  if (gyroActive && e.pointerType !== 'mouse') return;
   targetNx = 0;
   targetNy = 0;
   targetSpotAlpha = 0.55;
   scheduleEase();
 });
 
+// Mobile gyroscope tilt parallax (relative resting angle + deadband for 0% idle load)
+let gyroActive = false;
+let baseBeta = null;
+let baseGamma = null;
+const TILT_MAX_DEG = 25;
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function wrapDeltaDeg(delta) {
+  return ((delta + 540) % 360) - 180;
+}
+
+function onDeviceOrientation(e) {
+  if (e.beta == null || e.gamma == null) return;
+  if (baseBeta === null) {
+    baseBeta = e.beta;
+    baseGamma = e.gamma;
+  }
+
+  let dx = e.gamma - baseGamma;
+  let dy = wrapDeltaDeg(e.beta - baseBeta);
+  const angle = (screen.orientation && screen.orientation.angle) || 0;
+  if (angle === 90) [dx, dy] = [dy, -dx];
+  else if (angle === -90 || angle === 270) [dx, dy] = [-dy, dx];
+  else if (angle === 180) { dx = -dx; dy = -dy; }
+
+  const nx = clamp((dx / TILT_MAX_DEG) * 0.5, -0.5, 0.5);
+  const ny = clamp((dy / TILT_MAX_DEG) * 0.5, -0.5, 0.5);
+
+  if (Math.hypot(nx - targetNx, ny - targetNy) < 0.005) return;
+  targetNx = nx;
+  targetNy = ny;
+  targetSpotAlpha = 0.85;
+  gyroActive = true;
+  scheduleEase();
+}
+
+function enableGyroListener() {
+  window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
+}
+
+function initGyro() {
+  if (!('DeviceOrientationEvent' in window) || !matchMedia('(pointer: coarse)').matches) return;
+  window.addEventListener('orientationchange', () => {
+    baseBeta = null;
+    baseGamma = null;
+  }, { passive: true });
+
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    // Try silent permission first (Chromium/Android grants immediately); fall back to first tap (iOS Safari)
+    Promise.resolve()
+      .then(() => DeviceOrientationEvent.requestPermission())
+      .then((res) => {
+        if (res === 'granted') {
+          enableGyroListener();
+          return;
+        }
+        throw new Error('gesture required');
+      })
+      .catch(() => {
+        window.addEventListener('pointerdown', async () => {
+          try {
+            if ((await DeviceOrientationEvent.requestPermission()) === 'granted') {
+              enableGyroListener();
+            }
+          } catch {}
+        }, { once: true, passive: true });
+      });
+  } else {
+    enableGyroListener();
+  }
+}
+
 window.addEventListener('resize', resize);
 resize();
+initGyro();
