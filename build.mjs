@@ -10,9 +10,9 @@ import { CONFIG } from './src/config.js';
 
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 const SRC = path.join(ROOT, 'src');
-const BUILD_DIR = path.join(ROOT, 'build');
-const ASSETS = path.join(BUILD_DIR, 'assets');
-const OUT = path.join(BUILD_DIR, 'index.html');
+const DOCS_DIR = path.join(ROOT, 'docs');
+const ASSETS = path.join(DOCS_DIR, 'assets');
+const OUT = path.join(DOCS_DIR, 'index.html');
 
 fs.mkdirSync(ASSETS, { recursive: true });
 
@@ -52,6 +52,7 @@ const output = template
   .replace('__CLIP_M3_M__', mobile.clipM3D);
 
 fs.writeFileSync(OUT, output, 'utf8');
+fs.writeFileSync(path.join(DOCS_DIR, '.nojekyll'), '', 'utf8');
 const kb = (Buffer.byteLength(output, 'utf8') / 1024).toFixed(1);
 const svgCount = Object.keys(desktop.files).length + Object.keys(mobile.files).length;
 console.log(`Built ${OUT} (${kb} KB) + ${svgCount} SVG files in ${ASSETS}`);
