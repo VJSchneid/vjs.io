@@ -1,0 +1,10 @@
+{
+  "name": "viktor-schneider-asic-topdown",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pre-baked static fullscreen top-down parallax ASIC interconnect stack",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

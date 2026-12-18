@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Viktor Schneider — ASIC Interconnect Stack</title>
+  <style>
+/*__STYLES__*/
+  </style>
+</head>
+<body>
+  <!--
+    Test C: Top-Down Parallax ASIC Stack (Separate SVG Images -> Canvas Bilinear Compositor)
+      - Loads standalone ./assets/*.svg files and caches them to dpr-scaled offscreen canvases
+      - Composites layers with true floating-point drawImage() subpixel smoothing
+      - Self-stopping rAF lerp sleeps at 0% idle CPU/GPU when settled
+  -->
+  <canvas
+    id="die-canvas"
+    aria-label="Top-Down Parallax ASIC Interconnect Visualization — Viktor Schneider"
+  ></canvas>
+
+  <script>
+(() => {
+  'use strict';
+
+/*__SCRIPTS__*/
+})();
+  </script>
+</body>
+</html>
