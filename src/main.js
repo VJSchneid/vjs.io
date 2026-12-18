@@ -1,9 +1,10 @@
 /**
- * Test C: Floating-point Canvas 2D compositing of standalone .svg layer files
- *  - Decodes ./assets/*.svg into dpr-scaled offscreen canvases on load/resize
- *  - Composites layers via drawImage() for smooth bilinear subpixel X/Y motion
- *  - Applies clipped metallic shine to M2 & M3 via a localized scratch buffer
- *  - Stops rAF completely when settled (0% idle CPU/GPU)
+ * Fast Canvas 2D Bilinear Compositor for standalone .svg layer files:
+ *  - Static Substrate sits in #bg-sub behind the canvas (0 per-frame blit cost)
+ *  - M1, M2, and tight-cropped M3 cached at dpr resolution once on load/resize
+ *  - Fast identity-transform 3-arg drawImage() with 'low' (bilinear) smoothing
+ *  - Pre-baked 1x spotlight sprites eliminate per-frame createRadialGradient()
+ *  - Self-stopping rAF lerp sleeps completely at 0% idle CPU/GPU
  */
 const PARALLAX = {
   sub: 0.0,
@@ -17,28 +18,64 @@ const LAYOUTS = {
   m: { vbW: 720, vbH: 1100, bx: -550, by: -600, bw: 1820, bh: 2300 },
 };
 
+const bgSub = document.getElementById('bg-sub');
 const canvas = document.getElementById('die-canvas');
 const ctx = canvas.getContext('2d');
 
 let winW = window.innerWidth;
 let winH = window.innerHeight;
-let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+const MAX_PAD = 40;
+const BEAM_SIZE = 390;
+const BEAM_HALF = BEAM_SIZE * 0.5;
+const LERP_DAMP = 0.34; // Crisp, responsive tracking without floaty input lag
+
+function computeDpr(w, h) {
+  const raw = window.devicePixelRatio || 1;
+  // Stay within 2048px surface width and ~2.2M px working set for >120fps blits
+  const byWidth = 2048 / (w + MAX_PAD * 2);
+  const byPixels = Math.sqrt(2200000 / Math.max(1, w * h));
+  return Math.max(1.0, Math.min(raw, byWidth, byPixels, 2.0));
+}
+
+let dpr = computeDpr(winW, winH);
 let activeTag = winW < 760 ? 'm' : 'd';
 
-const MAX_PAD = 44; // CSS px slack around viewport for max parallax amplitude
-const BEAM_SIZE = 580;
-const BEAM_HALF = BEAM_SIZE * 0.5;
-
-// Offscreen layer caches & shine scratch buffer
-const layerKeys = ['sub', 'm1', 'm2', 'm3'];
+const layerKeys = ['m1', 'm2', 'm3'];
 const svgCache = { d: {}, m: {} };
 const offscreen = {};
 for (const k of layerKeys) {
   const c = document.createElement('canvas');
-  offscreen[k] = { canvas: c, ctx: c.getContext('2d'), ready: false };
+  offscreen[k] = { canvas: c, ctx: c.getContext('2d'), ready: false, devTop: 0, devH: 0 };
 }
 
+// Pre-baked 1x radial spotlight sprites + 1x scratch canvas (4x fewer pixels at 2x DPR)
+function makeSpotSprite(isGold) {
+  const c = document.createElement('canvas');
+  c.width = BEAM_SIZE;
+  c.height = BEAM_SIZE;
+  const sctx = c.getContext('2d');
+  const grad = sctx.createRadialGradient(BEAM_HALF, BEAM_HALF, 0, BEAM_HALF, BEAM_HALF, BEAM_HALF);
+  if (isGold) {
+    grad.addColorStop(0, 'rgba(255, 251, 235, 0.72)');
+    grad.addColorStop(0.35, 'rgba(254, 240, 138, 0.40)');
+    grad.addColorStop(0.7, 'rgba(245, 158, 11, 0.12)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(224, 242, 254, 0.28)');
+    grad.addColorStop(0.4, 'rgba(103, 232, 249, 0.14)');
+    grad.addColorStop(0.75, 'rgba(34, 211, 238, 0.04)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  }
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, BEAM_SIZE, BEAM_SIZE);
+  return c;
+}
+
+const spotSpriteGold = makeSpotSprite(true);
+const spotSpriteCool = makeSpotSprite(false);
 const shineScratch = document.createElement('canvas');
+shineScratch.width = BEAM_SIZE;
+shineScratch.height = BEAM_SIZE;
 const shineCtx = shineScratch.getContext('2d');
 
 let targetNx = 0;
@@ -49,13 +86,12 @@ let spotAlpha = 0.55;
 let targetSpotAlpha = 0.55;
 let rafId = 0;
 let lastTime = 0;
-let needsRedraw = false;
 
-function loadSvgImages(tag, onReady) {
-  let loaded = 0;
+function loadSvgImages(tag) {
+  let readyCount = 0;
   for (const k of layerKeys) {
     if (svgCache[tag][k]) {
-      if (svgCache[tag][k].complete) loaded++;
+      if (svgCache[tag][k].complete) readyCount++;
       continue;
     }
     const img = new Image();
@@ -65,12 +101,11 @@ function loadSvgImages(tag, onReady) {
         bakeOffscreenLayers();
         drawFrame();
       }
-      if (onReady) onReady();
     };
     img.src = `./assets/${k}-${tag}.svg`;
     svgCache[tag][k] = img;
   }
-  if (loaded === layerKeys.length) {
+  if (readyCount === layerKeys.length) {
     bakeOffscreenLayers();
   }
 }
@@ -86,8 +121,24 @@ function bakeOffscreenLayers() {
   const imgW = L.bw * scale;
   const imgH = L.bh * scale;
 
-  const bufW = Math.round((winW + MAX_PAD * 2) * dpr);
-  const bufH = Math.round((winH + MAX_PAD * 2) * dpr);
+  // Position static #bg-sub SVG behind canvas
+  bgSub.style.left = `${imgLeft.toFixed(2)}px`;
+  bgSub.style.top = `${imgTop.toFixed(2)}px`;
+  bgSub.style.width = `${imgW.toFixed(2)}px`;
+  bgSub.style.height = `${imgH.toFixed(2)}px`;
+  const subSrc = `./assets/sub-${activeTag}.svg`;
+  if (!bgSub.getAttribute('src') || bgSub.getAttribute('src') !== subSrc) {
+    bgSub.setAttribute('src', subSrc);
+  }
+
+  const fullW = Math.round((winW + MAX_PAD * 2) * dpr);
+  const fullH = Math.round((winH + MAX_PAD * 2) * dpr);
+
+  // Tight vertical crop around M3 (rail + name + rail occupies central ~62% of viewBox height)
+  const m3MinCssY = Math.max(-MAX_PAD, ty + L.vbH * 0.16 * scale - MAX_PAD);
+  const m3MaxCssY = Math.min(winH + MAX_PAD, ty + L.vbH * 0.84 * scale + MAX_PAD);
+  const m3DevTop = Math.floor(m3MinCssY * dpr);
+  const m3DevH = Math.max(2, Math.ceil(m3MaxCssY * dpr) - m3DevTop);
 
   for (const k of layerKeys) {
     const img = svgCache[activeTag][k];
@@ -96,89 +147,78 @@ function bakeOffscreenLayers() {
       entry.ready = false;
       continue;
     }
+
+    const isM3 = k === 'm3';
+    const bufW = fullW;
+    const bufH = isM3 ? m3DevH : fullH;
+    const devTop = isM3 ? m3DevTop : Math.round(-MAX_PAD * dpr);
+
     if (entry.canvas.width !== bufW || entry.canvas.height !== bufH) {
       entry.canvas.width = bufW;
       entry.canvas.height = bufH;
     }
+
+    entry.devTop = devTop;
+    entry.devH = bufH;
+
     const cctx = entry.ctx;
-    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    cctx.clearRect(0, 0, winW + MAX_PAD * 2, winH + MAX_PAD * 2);
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    cctx.clearRect(0, 0, bufW, bufH);
+    cctx.setTransform(dpr, 0, 0, dpr, MAX_PAD * dpr, -devTop);
     cctx.imageSmoothingEnabled = true;
-    cctx.imageSmoothingQuality = 'high';
-    cctx.drawImage(img, imgLeft + MAX_PAD, imgTop + MAX_PAD, imgW, imgH);
+    cctx.imageSmoothingQuality = 'low';
+    cctx.drawImage(img, imgLeft, imgTop, imgW, imgH);
     entry.ready = true;
   }
 }
 
-function drawClippedShine(layerEntry, offsetX, offsetY, spotX, spotY, isGold) {
-  if (!layerEntry.ready) return;
-  const sDev = Math.round(BEAM_SIZE * dpr);
-  if (shineScratch.width !== sDev || shineScratch.height !== sDev) {
-    shineScratch.width = sDev;
-    shineScratch.height = sDev;
-  }
+function drawClippedShine(entry, oxCss, oyCss, spotX, spotY, sprite) {
+  if (!entry.ready) return;
 
   const leftCss = spotX - BEAM_HALF;
   const topCss = spotY - BEAM_HALF;
 
-  // Src coordinates inside the offscreen layer cache
-  const srcX = (leftCss - offsetX + MAX_PAD) * dpr;
-  const srcY = (topCss - offsetY + MAX_PAD) * dpr;
+  const layerLeftCss = oxCss - MAX_PAD;
+  const layerTopCss = oyCss + entry.devTop / dpr;
 
-  shineCtx.setTransform(1, 0, 0, 1, 0, 0);
-  shineCtx.globalCompositeOperation = 'source-over';
-  shineCtx.globalAlpha = 1;
-  shineCtx.clearRect(0, 0, sDev, sDev);
+  const srcX = (leftCss - layerLeftCss) * dpr;
+  const srcY = (topCss - layerTopCss) * dpr;
+  const srcSpan = BEAM_SIZE * dpr;
 
-  // Clamp source rect safely within offscreen buffer
-  const maxW = layerEntry.canvas.width;
-  const maxH = layerEntry.canvas.height;
   const sx0 = Math.max(0, srcX);
   const sy0 = Math.max(0, srcY);
-  const sx1 = Math.min(maxW, srcX + sDev);
-  const sy1 = Math.min(maxH, srcY + sDev);
+  const sx1 = Math.min(entry.canvas.width, srcX + srcSpan);
+  const sy1 = Math.min(entry.canvas.height, srcY + srcSpan);
   if (sx1 <= sx0 || sy1 <= sy0) return;
 
-  const dx = sx0 - srcX;
-  const dy = sy0 - srcY;
-  const dw = sx1 - sx0;
-  const dh = sy1 - sy0;
+  const dx = (sx0 - srcX) / dpr;
+  const dy = (sy0 - srcY) / dpr;
+  const dw = (sx1 - sx0) / dpr;
+  const dh = (sy1 - sy0) / dpr;
 
-  shineCtx.drawImage(layerEntry.canvas, sx0, sy0, dw, dh, dx, dy, dw, dh);
+  shineCtx.globalCompositeOperation = 'source-over';
+  shineCtx.clearRect(0, 0, BEAM_SIZE, BEAM_SIZE);
+  shineCtx.imageSmoothingEnabled = true;
+  shineCtx.imageSmoothingQuality = 'low';
+  shineCtx.drawImage(entry.canvas, sx0, sy0, sx1 - sx0, sy1 - sy0, dx, dy, dw, dh);
 
-  // Mask radial specular gradient strictly to non-transparent pixels of this layer
-  shineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   shineCtx.globalCompositeOperation = 'source-in';
-  const grad = shineCtx.createRadialGradient(BEAM_HALF, BEAM_HALF, 0, BEAM_HALF, BEAM_HALF, BEAM_HALF * 0.72);
-  if (isGold) {
-    grad.addColorStop(0, 'rgba(255, 251, 235, 0.75)');
-    grad.addColorStop(0.35, 'rgba(254, 240, 138, 0.44)');
-    grad.addColorStop(0.7, 'rgba(245, 158, 11, 0.14)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  } else {
-    grad.addColorStop(0, 'rgba(224, 242, 254, 0.34)');
-    grad.addColorStop(0.4, 'rgba(103, 232, 249, 0.18)');
-    grad.addColorStop(0.75, 'rgba(34, 211, 238, 0.05)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  }
-  shineCtx.fillStyle = grad;
-  shineCtx.fillRect(0, 0, BEAM_SIZE, BEAM_SIZE);
+  shineCtx.drawImage(sprite, 0, 0);
 
   ctx.save();
-  ctx.globalCompositeOperation = 'screen';
+  ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = spotAlpha;
-  ctx.drawImage(shineScratch, 0, 0, sDev, sDev, leftCss, topCss, BEAM_SIZE, BEAM_SIZE);
+  ctx.drawImage(shineScratch, 0, 0, BEAM_SIZE, BEAM_SIZE, leftCss * dpr, topCss * dpr, srcSpan, srcSpan);
   ctx.restore();
 }
 
 function drawFrame() {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, winW, winH);
+  // Identity device-pixel transform enables fastest 3-arg drawImage() path
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingQuality = 'low';
 
-  const oxSub = -curNx * PARALLAX.sub;
-  const oySub = -curNy * PARALLAX.sub;
   const oxM1 = -curNx * PARALLAX.m1;
   const oyM1 = -curNy * PARALLAX.m1;
   const oxM2 = -curNx * PARALLAX.m2;
@@ -186,30 +226,28 @@ function drawFrame() {
   const oxM3 = -curNx * PARALLAX.m3;
   const oyM3 = -curNy * PARALLAX.m3;
 
+  const padDev = MAX_PAD * dpr;
+  if (offscreen.m1.ready) {
+    ctx.drawImage(offscreen.m1.canvas, oxM1 * dpr - padDev, oyM1 * dpr + offscreen.m1.devTop);
+  }
+  if (offscreen.m2.ready) {
+    ctx.drawImage(offscreen.m2.canvas, oxM2 * dpr - padDev, oyM2 * dpr + offscreen.m2.devTop);
+  }
+
   const spotX = (curNx + 0.5) * winW;
   const spotY = (curNy + 0.5) * winH;
+  drawClippedShine(offscreen.m2, oxM2, oyM2, spotX, spotY, spotSpriteCool);
 
-  const blit = (entry, ox, oy) => {
-    if (!entry.ready) return;
-    ctx.drawImage(
-      entry.canvas,
-      0, 0, entry.canvas.width, entry.canvas.height,
-      ox - MAX_PAD, oy - MAX_PAD, winW + MAX_PAD * 2, winH + MAX_PAD * 2
-    );
-  };
-
-  blit(offscreen.sub, oxSub, oySub);
-  blit(offscreen.m1, oxM1, oyM1);
-  blit(offscreen.m2, oxM2, oyM2);
-  drawClippedShine(offscreen.m2, oxM2, oyM2, spotX, spotY, false);
-  blit(offscreen.m3, oxM3, oyM3);
-  drawClippedShine(offscreen.m3, oxM3, oyM3, spotX, spotY, true);
+  if (offscreen.m3.ready) {
+    ctx.drawImage(offscreen.m3.canvas, oxM3 * dpr - padDev, oyM3 * dpr + offscreen.m3.devTop);
+  }
+  drawClippedShine(offscreen.m3, oxM3, oyM3, spotX, spotY, spotSpriteGold);
 }
 
 function tick(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
-  const damp = 1 - Math.pow(1 - 0.16, dt * 60);
+  const damp = 1 - Math.pow(1 - LERP_DAMP, dt * 60);
 
   curNx += (targetNx - curNx) * damp;
   curNy += (targetNy - curNy) * damp;
@@ -243,7 +281,7 @@ function scheduleEase() {
 function resize() {
   winW = window.innerWidth;
   winH = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  dpr = computeDpr(winW, winH);
   canvas.width = Math.round(winW * dpr);
   canvas.height = Math.round(winH * dpr);
   canvas.style.width = `${winW}px`;

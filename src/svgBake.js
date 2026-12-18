@@ -109,10 +109,9 @@ export function bakeVariantAssets(isMobile) {
   <path d="${m1TopD}" fill="url(#g-m1-${tag})" fill-rule="nonzero"/>
   <path d="${m1PadD}" fill="${pal.via.m1m2Pad}"/>
   <path d="${m1CoreD}" fill="${pal.via.m1m2Core}"/>
-  <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${pal.m1.hazeOverlay}"/>
 </svg>\n`;
 
-  // Layer 2: M2 Vertical Silver Buses + Soft Drop Shadow + Lighter SiO2 Haze
+  // Layer 2: M2 Vertical Silver Buses + Soft Drop Shadow (pre-dimmed in config so background stays transparent)
   const m2TopD = rectsPathD(layout.m2Rects, S);
   const m2ShadD = rectsPathD(layout.m2Rects, S, 3.5, 4.8);
 
@@ -120,7 +119,6 @@ export function bakeVariantAssets(isMobile) {
   <defs>${gradientMarkup(`g-m2-${tag}`, pal.m2.topStops, 0, 0, vp.vbW, vp.vbH)}</defs>
   <path d="${m2ShadD}" fill="${pal.m2.shadow}" fill-rule="nonzero"/>
   <path d="${m2TopD}" fill="url(#g-m2-${tag})" fill-rule="nonzero"/>
-  <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="${pal.m2.hazeOverlay}"/>
 </svg>\n`;
 
   // Layer 3: M3 Gold Name + Lead-Out Rails + Via Pads + Drop Shadows

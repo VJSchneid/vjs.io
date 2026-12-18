@@ -10,11 +10,13 @@
 </head>
 <body>
   <!--
-    Test C: Top-Down Parallax ASIC Stack (Separate SVG Images -> Canvas Bilinear Compositor)
-      - Loads standalone ./assets/*.svg files and caches them to dpr-scaled offscreen canvases
-      - Composites layers with true floating-point drawImage() subpixel smoothing
-      - Self-stopping rAF lerp sleeps at 0% idle CPU/GPU when settled
+    Optimized Top-Down Parallax ASIC Stack:
+      - Static Substrate rendered behind canvas as a zero-cost decoded SVG <img>
+      - M1, M2, and tight-cropped M3 cached in dpr-scaled offscreen canvases
+      - Fast 3-arg device-pixel drawImage() + pre-baked spotlight sprites
+      - Self-stopping rAF lerp sleeps completely at 0% idle CPU/GPU
   -->
+  <img id="bg-sub" alt="" draggable="false" />
   <canvas
     id="die-canvas"
     aria-label="Top-Down Parallax ASIC Interconnect Visualization — Viktor Schneider"

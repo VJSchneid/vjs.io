@@ -59,14 +59,14 @@ export const CONFIG = {
       fiducial: 'rgba(34, 211, 238, 0.24)',
     },
     m1: {
-      topStops: ['#0c4a6e', '#0e7490', '#155e75', '#0891b2', '#0e7490'],
+      topStops: ['#08304a', '#0a485d', '#0e3b4e', '#065870', '#0a485d'],
       rimTopLeft: 'rgba(165, 243, 252, 0.35)',
       rimBottomRight: 'rgba(4, 20, 36, 0.7)',
       shadow: 'rgba(2, 5, 12, 0.50)',
       hazeOverlay: 'rgba(4, 15, 28, 0.44)',
     },
     m2: {
-      topStops: ['#64748b', '#cbd5e1', '#94a3b8', '#e2e8f0', '#94a3b8'],
+      topStops: ['#4d5c71', '#9ba6b2', '#728093', '#adb4be', '#728093'],
       rimTopLeft: 'rgba(248, 250, 252, 0.52)',
       rimBottomRight: 'rgba(15, 23, 42, 0.72)',
       shadow: 'rgba(2, 5, 12, 0.56)',
